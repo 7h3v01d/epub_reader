@@ -6,13 +6,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "epubreader"
-description = "A modular EPUB reading engine with a replaceable UI (Qt, web, CLI)."
+description = "A modular EPUB reader (Qt, web, CLI) with Voice Appliance narration and an MCP server."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Leon Priest" }]
-keywords = ["epub", "ebook", "reader", "pyqt6", "fastapi"]
+keywords = ["epub", "ebook", "reader", "pyqt6", "fastapi", "mcp", "tts", "audiobook"]
 # The engine and the terminal reader are pure standard library — no runtime
 # dependencies. The GUI/web frontends pull their toolkits in as extras below.
 dependencies = []
@@ -34,17 +34,23 @@ Homepage = "https://github.com/7h3v01d"
 #   pip install .[web]       -> + FastAPI web reader
 #   pip install .[dev]       -> + test tooling (engine/web/CLI are all testable)
 [project.optional-dependencies]
-qt = ["PyQt6~=6.6", "PyQt6-WebEngine~=6.6"]
-web = ["fastapi>=0.110,<1.0", "uvicorn[standard]>=0.29,<1.0"]
+qt = ["PyQt6~=6.6", "PyQt6-WebEngine~=6.6", "epubreader[mcp]"]
+web = ["fastapi>=0.110,<1.0", "uvicorn[standard]>=0.29,<1.0", "epubreader[mcp]"]
+# MCP server for AI clients (also pulled in by the qt and web extras, which
+# serve it while the reader is open). Works with the mcp SDK 1.x and 2.x.
+mcp = ["mcp>=1.30", "uvicorn>=0.29,<1.0", "httpx>=0.27,<1.0", "anyio>=4"]
 dev = [
     "pytest>=8,<9",
     "httpx>=0.27,<1.0",
     "fastapi>=0.110,<1.0",
+    "epubreader[mcp]",
 ]
 
 [project.scripts]
 epubreader-cli = "epubreader.frontends.cli.app:main"
 epubreader-web = "epubreader.frontends.web.app:main"
+epubreader-mcp = "epubreader.mcp.cli:main"
+epubreader-narrate = "epubreader.narration.cli:main"
 
 [project.gui-scripts]
 epubreader = "epubreader.frontends.qt.app:main"
@@ -61,6 +67,7 @@ version = { attr = "epubreader.__version__" }
 # Bundle the web frontend's static shell (HTML/CSS/JS) into the package.
 [tool.setuptools.package-data]
 "epubreader.frontends.web" = ["static/*"]
+"epubreader.narration" = ["highlight.js"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

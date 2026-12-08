@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 __pycache__/
-.old/
 *.py[cod]
 .venv/
 .pytest_cache/
 build/
 dist/
-*.egg-info/
+.old/
 *.zip
+*.egg-info/
 # Local reader state (progress + settings)
 state.json

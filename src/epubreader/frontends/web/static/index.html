@@ -19,6 +19,9 @@ SPDX-FileCopyrightText: 2026 Leon Priest <github.com/7h3v01d>
     <button id="prev" class="btn" disabled>&lsaquo; Prev</button>
     <button id="next" class="btn" disabled>Next &rsaquo;</button>
     <div class="spacer"></div>
+    <button id="narr-play" class="btn" disabled title="Read aloud through the Voice Appliance (space)">&#9654; Read aloud</button>
+    <button id="narr-stop" class="btn" disabled title="Stop reading">&#9632;</button>
+    <div class="spacer"></div>
     <label class="ctl">Theme
       <select id="theme">
         <option value="obsidian">obsidian</option>
@@ -37,6 +40,7 @@ SPDX-FileCopyrightText: 2026 Leon Priest <github.com/7h3v01d>
         <button class="tab active" data-tab="contents">Contents</button>
         <button class="tab" data-tab="search">Search</button>
         <button class="tab" data-tab="bookmarks">Bookmarks</button>
+        <button class="tab" data-tab="voice">Voice</button>
       </nav>
 
       <section class="panel active" data-panel="contents">
@@ -57,6 +61,23 @@ SPDX-FileCopyrightText: 2026 Leon Priest <github.com/7h3v01d>
         <button id="add-bookmark" class="btn wide">Bookmark this page</button>
         <ul id="bookmarks"></ul>
       </section>
+
+      <section class="panel" data-panel="voice">
+        <div class="field"><span class="lbl">Voice</span>
+          <div class="row"><select id="v-voice"></select><button id="v-load" class="btn">Load</button></div>
+        </div>
+        <div class="field"><span class="lbl">Speed <span id="v-speed-val"></span></span>
+          <input id="v-speed" type="range" min="0.5" max="2" step="0.05" value="1" />
+        </div>
+        <label class="chk"><input id="v-auto" type="checkbox" /> Carry on into the next section</label>
+        <label class="chk"><input id="v-words" type="checkbox" /> Highlight each word</label>
+        <div class="row narr-skip">
+          <button id="narr-back" class="btn">&lsaquo; Sentence</button>
+          <button id="narr-top" class="btn">From top</button>
+          <button id="narr-fwd" class="btn">Sentence &rsaquo;</button>
+        </div>
+        <div id="v-status" class="muted"></div>
+      </section>
     </aside>
 
     <main id="reader">
@@ -74,6 +95,7 @@ SPDX-FileCopyrightText: 2026 Leon Priest <github.com/7h3v01d>
 
   <footer id="status"><span id="status-text">Ready</span></footer>
 
+  <script src="/narration-highlight.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

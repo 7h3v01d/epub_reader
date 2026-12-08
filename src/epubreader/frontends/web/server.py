@@ -60,6 +60,23 @@ class HitBody(BaseModel):
     hit: dict
 
 
+class NarrationBody(BaseModel):
+    action: str
+    where: str = "position"
+    delta: int = 1
+
+
+class AdvanceBody(BaseModel):
+    generation: int
+
+
+class NarrationSettingsBody(BaseModel):
+    voice: str | None = None
+    speed: float | None = None
+    auto_advance: bool | None = None
+    word_highlight: bool | None = None
+
+
 def _content_security_policy(script_src: str) -> str:
     # Book content may load only same-origin subresources (its own images, CSS,
     # fonts) plus data: URIs; everything else — remote images, trackers, network
@@ -256,6 +273,61 @@ def create_app(
                 allow_scripts=body.allow_scripts,
             )
         )
+
+    # ---- narration: the browser is the speaker ------------------------- #
+    def _narr(op):  # noqa: ANN001, ANN202
+        from ...narration.client import ApplianceError
+
+        try:
+            return op()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=501, detail=str(exc))
+        except (ApplianceError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except NavigationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.get("/narration-highlight.js", include_in_schema=False)
+    def narration_js() -> Response:
+        from importlib.resources import files
+
+        js = files("epubreader.narration").joinpath("highlight.js").read_text(encoding="utf-8")
+        return Response(content=js, media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/narration")
+    def narration_state() -> dict:
+        # Polled by the shell; doubles as the "a speaker is listening" heartbeat.
+        return frontend.narration_state(heartbeat=True)
+
+    @app.post("/api/narration")
+    def narration_control(body: NarrationBody) -> dict:
+        return _narr(lambda: frontend.narration_control(body.action, where=body.where, delta=body.delta))
+
+    @app.get("/api/narration/clip")
+    def narration_clip(gen: int) -> JSONResponse:
+        clip = _narr(lambda: frontend.narration_clip(gen))
+        return JSONResponse(clip if clip is not None else {"stale": True})
+
+    @app.get("/api/narration/audio/{audio_id}", include_in_schema=False)
+    def narration_audio(audio_id: str) -> Response:
+        data = frontend.narration_audio(audio_id)
+        if data is None:
+            raise HTTPException(status_code=404, detail="audio expired")
+        return Response(content=data, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/narration/advance")
+    def narration_advance(body: AdvanceBody) -> dict:
+        return _narr(lambda: frontend.narration_advance(body.generation))
+
+    @app.post("/api/narration/settings")
+    def narration_settings(body: NarrationSettingsBody) -> dict:
+        changes = {k: v for k, v in body.model_dump().items() if v is not None}
+        return _narr(lambda: frontend.narration_settings(changes))
+
+    @app.get("/api/narration/voices")
+    def narration_voices() -> dict:
+        return _narr(lambda: {"voices": frontend.voices(),
+                              "current": frontend.narrator.client.settings.voice})
 
     app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
     return app

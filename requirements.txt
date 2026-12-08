@@ -3,3 +3,7 @@
 # The engine and CLI have no third-party dependencies.
 PyQt6~=6.6
 PyQt6-WebEngine~=6.6
+# MCP server for AI clients (served while the reader is open)
+mcp>=1.30
+uvicorn>=0.29,<1.0
+httpx>=0.27,<1.0

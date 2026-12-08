@@ -175,6 +175,11 @@ class ReaderSession:
         self._pending_highlight = ""
 
     @property
+    def store(self) -> ProgressStore:
+        """The persistence the session writes to (shared by every frontend)."""
+        return self._store
+
+    @property
     def is_open(self) -> bool:
         return self._book is not None
 

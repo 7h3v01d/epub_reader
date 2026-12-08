@@ -26,6 +26,9 @@ import re
 import shutil
 import tempfile
 import threading
+import time
+import uuid
+from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
 
@@ -73,10 +76,18 @@ class WebFrontend(ReaderFrontend):
     session access so overlapping requests can't interleave mutations.
     """
 
-    def __init__(self, session: ReaderSession) -> None:
+    #: Seconds after the last browser poll that a speaker still counts as attached.
+    SPEAKER_TTL = 6.0
+
+    def __init__(self, session: ReaderSession, narrator=None) -> None:  # noqa: ANN001
         super().__init__()
         self.bind_session(session)
         self._lock = threading.RLock()
+        self.narrator = narrator
+        self._revision = 0
+        self._speaker_seen = 0.0
+        self._audio: "OrderedDict[str, bytes]" = OrderedDict()
+        self.mcp_service = None
         self._temp_dir: Optional[str] = None
         self._section: Optional[RenderedSection] = None
         self._metadata: Optional[Metadata] = None
@@ -86,6 +97,7 @@ class WebFrontend(ReaderFrontend):
     # ---- ReaderFrontend contract: capture state into the view-model ------ #
     def display_section(self, section: RenderedSection) -> None:
         self._section = section
+        self._revision += 1
 
     def display_toc(self, toc: tuple[NavPoint, ...]) -> None:
         self._toc = toc
@@ -110,8 +122,110 @@ class WebFrontend(ReaderFrontend):
         # using the actual IP works while arbitrary Host values are still refused.
         allowed = accepted_hosts(host)
         app = create_app(self, token=token, allowed_hosts=allowed)
-        uvicorn.run(app, host=host, port=port, log_level="info")
+        self.start_mcp()
+        try:
+            uvicorn.run(app, host=host, port=port, log_level="info")
+        finally:
+            if self.mcp_service is not None:
+                self.mcp_service.stop()
         return 0
+
+    def start_mcp(self) -> None:
+        """Serve MCP (port 8786 by default) for this web reader, if enabled."""
+        if self.narrator is None:
+            return
+        from ...config import load_config
+
+        cfg = load_config()
+        if not cfg.mcp.autostart:
+            return
+        from ...mcp.host import LockedHost
+        from ...mcp.server import HttpService, McpRuntime
+
+        host = LockedHost(self.session, self.narrator, lock=self._lock, kind="web")
+        runtime = McpRuntime(host, config=cfg, speaker=self.speaker_attached)
+        self.mcp_service = HttpService(runtime)
+        if self.mcp_service.start():
+            print(f"MCP for AI clients — {self.mcp_service.url}")
+        else:
+            print(f"MCP not started: {self.mcp_service.error}")
+
+    # ---- narration (the browser is the speaker) ------------------------- #
+    def speaker_attached(self) -> bool:
+        return time.monotonic() - self._speaker_seen < self.SPEAKER_TTL
+
+    def narration_state(self, *, heartbeat: bool = False) -> dict:
+        if heartbeat:
+            self._speaker_seen = time.monotonic()
+        st = self.narrator.state() if self.narrator else {"state": "unavailable"}
+        return {"narration": st, "revision": self._revision}
+
+    def narration_control(self, action: str, *, where: str = "position", delta: int = 1) -> dict:
+        nar = self._require_narrator()
+        with self._lock:
+            if action == "start":
+                nar.start(where=where if where in ("position", "top") else "position")
+            elif action == "pause":
+                nar.pause()
+            elif action == "resume":
+                nar.resume()
+            elif action == "stop":
+                nar.stop()
+            elif action == "skip":
+                nar.skip(int(delta))
+            else:
+                raise ValueError(f"unknown action: {action}")
+            return {"narration": nar.state(), "state": self._state_locked()}
+
+    def narration_clip(self, generation: int, timeout: float = 60.0) -> Optional[dict]:
+        """Wait (without holding the lock) for the clip of ``generation``."""
+        nar = self._require_narrator()
+        clip = nar.clip(generation, timeout=timeout)
+        if clip is None:
+            return None
+        audio_id = ""
+        if clip.audio is not None:
+            audio_id = uuid.uuid4().hex
+            with self._lock:
+                self._audio[audio_id] = clip.audio.wav
+                while len(self._audio) > 6:
+                    self._audio.popitem(last=False)
+        return clip.to_dict(audio_url=f"/api/narration/audio/{audio_id}" if audio_id else "")
+
+    def narration_audio(self, audio_id: str) -> Optional[bytes]:
+        with self._lock:
+            return self._audio.get(audio_id)
+
+    def narration_advance(self, generation: int) -> dict:
+        nar = self._require_narrator()
+        with self._lock:
+            nar.advance(int(generation))
+            return {"narration": nar.state(), "state": self._state_locked()}
+
+    def narration_settings(self, changes: dict) -> dict:
+        from ...config import load_config, update_config
+        from ...narration.client import VoiceSettings
+        from ...narration.narrator import NarrationOptions
+
+        nar = self._require_narrator()
+        cfg = load_config()
+        voice = VoiceSettings.from_dict({**nar.client.settings.to_dict(),
+                                         **{k: changes[k] for k in ("voice", "speed") if k in changes}})
+        opts = NarrationOptions.from_dict({**nar.options.to_dict(),
+                                           **{k: changes[k] for k in ("auto_advance", "word_highlight")
+                                              if k in changes}})
+        nar.configure(voice=voice, options=opts)
+        update_config(voice=VoiceSettings.from_dict({**cfg.voice.to_dict(), "voice": voice.voice,
+                                                     "speed": voice.speed}), narration=opts)
+        return {"narration": nar.state()}
+
+    def voices(self) -> list[str]:
+        return self._require_narrator().client.voices()
+
+    def _require_narrator(self):  # noqa: ANN202
+        if self.narrator is None:
+            raise RuntimeError("narration is not configured")
+        return self.narrator
 
     # ---- operations the routes call (all session access is locked) ------- #
     def open_path(self, path: str) -> dict:
@@ -161,6 +275,8 @@ class WebFrontend(ReaderFrontend):
         Wired into the server's shutdown so a successful upload's temp dir isn't
         stranded when the process exits (uploads can be up to the size cap).
         """
+        if self.narrator is not None:
+            self.narrator.close()
         with self._lock:
             self.session.close()
             if self._temp_dir:
@@ -284,6 +400,7 @@ class WebFrontend(ReaderFrontend):
             ),
             "settings": self.session.settings().to_dict() if self.session else None,
             "error": self._error,
+            "revision": self._revision,
         }
 
 

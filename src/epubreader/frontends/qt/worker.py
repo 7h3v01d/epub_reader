@@ -74,3 +74,51 @@ def open_book_async(path: str | Path, on_opened, on_failed) -> None:
 
     worker.finished.connect(_cleanup)
     thread.start()
+
+
+class CallWorker(QObject):
+    """Runs any blocking callable off the GUI thread (voice lists, test phrases)."""
+
+    done = pyqtSignal(object)
+    failed = pyqtSignal(str)
+    finished = pyqtSignal()
+
+    def __init__(self, fn) -> None:  # noqa: ANN001
+        super().__init__()
+        self._fn = fn
+
+    @pyqtSlot()
+    def run(self) -> None:
+        try:
+            result = self._fn()
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
+        else:
+            self.done.emit(result)
+        finally:
+            self.finished.emit()
+
+
+_call_refs: set[tuple["CallWorker", QThread]] = set()
+
+
+def run_async(fn, on_done, on_failed) -> None:  # noqa: ANN001
+    """Call ``fn()`` on a worker thread; deliver the result on the GUI thread."""
+    thread = QThread()
+    worker = CallWorker(fn)
+    worker.moveToThread(thread)
+    ref = (worker, thread)
+    _call_refs.add(ref)
+    thread.started.connect(worker.run)
+    worker.done.connect(on_done)
+    worker.failed.connect(on_failed)
+
+    def _cleanup() -> None:
+        thread.quit()
+        thread.wait()
+        worker.deleteLater()
+        thread.deleteLater()
+        _call_refs.discard(ref)
+
+    worker.finished.connect(_cleanup)
+    thread.start()

@@ -105,7 +105,65 @@ QComboBox QAbstractItemView {{
     selection-background-color: {BORDER};
     selection-color: {TEAL};
 }}
-QCheckBox {{ spacing: 6px; }}
+QCheckBox, QRadioButton {{ spacing: 6px; }}
+QCheckBox::indicator, QRadioButton::indicator {{
+    width: 12px;
+    height: 12px;
+    border: 1px solid {TEAL};
+    border-radius: 0px;
+    background: {OBSIDIAN};
+}}
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
+    background: {TEAL};
+    border-color: {TEAL};
+}}
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{ border-color: {BORDER}; }}
+QLineEdit, QPlainTextEdit {{
+    background: {PANEL};
+    border: 1px solid {BORDER};
+    border-radius: 0px;
+    padding: 4px 6px;
+    selection-background-color: {BORDER};
+    selection-color: {TEAL};
+}}
+QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {TEAL}; }}
+QProgressBar {{
+    background: {PANEL};
+    border: 1px solid {BORDER};
+    border-radius: 0px;
+    text-align: center;
+    height: 18px;
+}}
+QProgressBar::chunk {{ background: {TEAL}; }}
+QTabWidget::pane {{ border: 1px solid {BORDER}; top: -1px; }}
+QTabBar::tab {{
+    background: {PANEL};
+    border: 1px solid {BORDER};
+    border-radius: 0px;
+    padding: 6px 12px;
+    margin-right: 2px;
+}}
+QTabBar::tab:selected {{ color: {TEAL}; border-bottom-color: {TEAL}; }}
+QTableWidget {{
+    background: {PANEL};
+    border: 1px solid {BORDER};
+    gridline-color: {BORDER};
+    selection-background-color: {BORDER};
+    selection-color: {TEAL};
+}}
+QHeaderView::section {{
+    background: {OBSIDIAN};
+    color: {TEAL};
+    border: 0px;
+    border-bottom: 1px solid {BORDER};
+    padding: 4px 6px;
+}}
+QMenuBar {{ background: {PANEL}; border-bottom: 1px solid {BORDER}; }}
+QMenuBar::item:selected {{ background: {BORDER}; color: {TEAL}; }}
+QMenu {{ background: {PANEL}; border: 1px solid {BORDER}; }}
+QMenu::item {{ padding: 5px 18px; }}
+QMenu::item:selected {{ background: {BORDER}; color: {TEAL}; }}
+QDialog {{ background: {OBSIDIAN}; }}
 QScrollBar:vertical {{
     background: {OBSIDIAN};
     width: 12px;

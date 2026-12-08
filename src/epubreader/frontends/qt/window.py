@@ -29,13 +29,17 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ...config import load_config
 from ...core.locators import Bookmark
 from ...core.models import Metadata, NavPoint
 from ...core.search import SearchHit
 from ...frontend.base import ReaderFrontend
+from ...narration.client import VoiceApplianceClient
+from ...narration.narrator import Narrator
 from ...session.session import ReaderSession, RenderedSection
 from ...session.settings import ReaderSettings
 from . import theme
+from .narration import NarrationPlayer
 from .panels import BookmarksPanel, SearchPanel
 from .view import ReaderView
 from .worker import open_book_async
@@ -99,7 +103,24 @@ class ReaderWindow(QMainWindow, ReaderFrontend):
         self._status.setObjectName("StatusLabel")
         self.statusBar().addWidget(self._status)
 
+        # Narration: the engine-side narrator plus this window's speaker.
+        cfg = load_config()
+        self.narrator = Narrator(session, VoiceApplianceClient(cfg.voice), cfg.narration)
+        self._narration = NarrationPlayer(self.narrator, self._view, self)
+        self._narr_status = QLabel("")
+        self._narr_status.setStyleSheet(f"color: {theme.TEAL}; padding: 4px 8px;")
+        self.statusBar().addPermanentWidget(self._narr_status)
+        self._narration.status.connect(self._narr_status.setText)
+        self._narration.state_changed.connect(self._on_narration_state)
+        self._mcp_status = QLabel("MCP ○")
+        self._mcp_status.setStyleSheet(f"color: {theme.BORDER}; padding: 4px 8px;")
+        self.statusBar().addPermanentWidget(self._mcp_status)
+        self._mcp_runtime = None
+        self._mcp_service = None
+        self._jobs = None
+
         self._build_toolbar()
+        self._build_menus()
         self.setStyleSheet(theme.QSS)
         self._refresh_nav_actions()
 
@@ -138,6 +159,18 @@ class ReaderWindow(QMainWindow, ReaderFrontend):
         tb.addAction(self._next_act)
         tb.addSeparator()
 
+        self._read_act = QAction("▶ Read aloud", self)
+        self._read_act.setShortcut(QKeySequence("F5"))
+        self._read_act.setToolTip("Read aloud through the Voice Appliance (F5 play/pause)")
+        self._read_act.triggered.connect(self._narration.toggle)
+        tb.addAction(self._read_act)
+        self._stop_act = QAction("■", self)
+        self._stop_act.setToolTip("Stop reading (Shift+F5)")
+        self._stop_act.setShortcut(QKeySequence("Shift+F5"))
+        self._stop_act.triggered.connect(self._narration.stop)
+        tb.addAction(self._stop_act)
+        tb.addSeparator()
+
         s = self.session.settings()
 
         tb.addWidget(QLabel(" Theme "))
@@ -159,6 +192,153 @@ class ReaderWindow(QMainWindow, ReaderFrontend):
         self._scripts_box.setChecked(s.allow_scripts)
         self._scripts_box.stateChanged.connect(self._on_settings_changed)
         tb.addWidget(self._scripts_box)
+
+    def _build_menus(self) -> None:
+        mb = self.menuBar()
+        f = mb.addMenu("&File")
+        act = f.addAction("Open…")
+        act.setShortcut(QKeySequence.StandardKey.Open)
+        act.triggered.connect(self._choose_file)
+        f.addSeparator()
+        f.addAction("Quit", self.close)
+
+        r = mb.addMenu("&Read aloud")
+        r.addAction(self._read_act)
+        r.addAction(self._stop_act)
+        top = r.addAction("Read from the top of this section")
+        top.triggered.connect(lambda: self._narration.start("top"))
+        back = r.addAction("Previous sentence")
+        back.setShortcut(QKeySequence("Ctrl+Left"))
+        back.triggered.connect(lambda: self._narration.skip(-1))
+        fwd = r.addAction("Next sentence")
+        fwd.setShortcut(QKeySequence("Ctrl+Right"))
+        fwd.triggered.connect(lambda: self._narration.skip(1))
+        r.addSeparator()
+        r.addAction("Narration settings…", self._open_narration_settings)
+        self._export_act = r.addAction("Export audiobook…", self._open_export)
+
+        a = mb.addMenu("&AI")
+        a.addAction("LLM ACCESS…", self._open_access)
+        a.addAction("CONNECT…", self._open_connect)
+
+    # ---- narration ------------------------------------------------------- #
+    def _on_narration_state(self, st: dict) -> None:
+        playing = st.get("state") == "playing"
+        self._read_act.setText("❚❚ Pause" if playing else ("▶ Resume" if st.get("state") == "paused" else "▶ Read aloud"))
+
+    def _open_narration_settings(self) -> None:
+        from .dialogs import NarrationDialog
+
+        dlg = NarrationDialog(self.narrator, self)
+        dlg.test_requested.connect(self._play_test)
+        dlg.exec()
+
+    def _play_test(self, audio) -> None:  # noqa: ANN001
+        try:
+            from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
+            from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
+        except ImportError:
+            return
+        self._test_buf = QBuffer(self)
+        self._test_buf.setData(QByteArray(audio.wav))
+        self._test_buf.open(QIODevice.OpenModeFlag.ReadOnly)
+        self._test_out = QAudioOutput(self)
+        self._test_player = QMediaPlayer(self)
+        self._test_player.setAudioOutput(self._test_out)
+        self._test_player.setSourceDevice(self._test_buf, QUrl("test.wav"))
+        self._test_player.play()
+
+    def _export_jobs(self):  # noqa: ANN202
+        if self._mcp_runtime is not None:
+            return self._mcp_runtime.tools.jobs
+        if self._jobs is None:
+            from ...mcp.host import ExportJobs
+
+            self._jobs = ExportJobs()
+        return self._jobs
+
+    def _open_export(self) -> None:
+        if not self.session.is_open:
+            self._status.setText("Open a book first.")
+            return
+        from ...core.search import section_titles
+        from .dialogs import ExportDialog
+
+        book = self.session.book
+        titles_map = section_titles(book)
+        titles = [titles_map.get(it.key, f"Section {i + 1}") for i, it in enumerate(book.spine)]
+        dlg = ExportDialog(book, self.session.locator().spine_index, titles, self._export_jobs(),
+                           self.narrator.client.settings, self)
+        dlg.exec()
+
+    # ---- MCP --------------------------------------------------------------- #
+    def start_mcp(self) -> None:
+        """Serve MCP for this window (called by the app after construction)."""
+        from ...mcp.server import HttpService, McpRuntime
+        from .mcp_bridge import QtHost
+
+        if self._mcp_runtime is None:
+            self._mcp_runtime = McpRuntime(QtHost(self), speaker=self.isVisible,
+                                           on_activity=lambda _e: None)
+        cfg = load_config()
+        self._mcp_runtime.config = cfg
+        if not cfg.mcp.autostart:
+            self._show_mcp_status()
+            return
+        self._mcp_service = HttpService(self._mcp_runtime)
+        self._mcp_service.start()
+        self._show_mcp_status()
+
+    def _restart_mcp(self):  # noqa: ANN202
+        from ...mcp.server import HttpService, McpRuntime
+        from .mcp_bridge import QtHost
+
+        if self._mcp_service is not None:
+            self._mcp_service.stop()
+        self._mcp_runtime = McpRuntime(QtHost(self), speaker=self.isVisible)
+        self._mcp_service = HttpService(self._mcp_runtime)
+        self._mcp_service.start()
+        self._show_mcp_status()
+        return self._mcp_service
+
+    def _show_mcp_status(self) -> None:
+        s = self._mcp_service
+        if s is not None and s.running:
+            self._mcp_status.setText(f"MCP ● :{s.port}" + (" LAN" if s.token else ""))
+            self._mcp_status.setStyleSheet(f"color: {theme.PHOSPHOR}; padding: 4px 8px;")
+            self._mcp_status.setToolTip(s.url)
+        else:
+            self._mcp_status.setText("MCP ○")
+            self._mcp_status.setStyleSheet(f"color: {theme.AMBER}; padding: 4px 8px;")
+            self._mcp_status.setToolTip(s.error if s is not None else "MCP server is off (mcp.autostart)")
+
+    def _open_access(self) -> None:
+        from .dialogs import AccessDialog
+
+        if self._mcp_runtime is None:
+            from ...mcp.server import McpRuntime
+            from .mcp_bridge import QtHost
+
+            self._mcp_runtime = McpRuntime(QtHost(self), speaker=self.isVisible)
+        AccessDialog(self._mcp_runtime, self).exec()
+
+    def _open_connect(self) -> None:
+        from .dialogs import ConnectDialog
+
+        ConnectDialog(self._mcp_service, self._restart_mcp, self).exec()
+
+    def adopt_book_from_ai(self, book) -> None:  # noqa: ANN001
+        """An MCP client opened a library book: adopt it like a user open."""
+        self._open_generation = getattr(self, "_open_generation", 0) + 1
+        self._on_book_opened(book, self._open_generation)
+
+    def closeEvent(self, event) -> None:  # noqa: ANN001, N802
+        self.narrator.stop()
+        self._narration.shutdown()
+        self.narrator.close()
+        if self._mcp_service is not None:
+            self._mcp_service.stop()
+        super().closeEvent(event)
 
     def _on_settings_changed(self, *_: object) -> None:
         new = ReaderSettings(

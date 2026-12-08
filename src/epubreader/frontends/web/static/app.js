@@ -23,7 +23,17 @@ function setStatus(text, isError) {
 }
 
 // ---- section rendering ----------------------------------------------------
-function showSection(section) {
+let shownRevision = -1;
+let shownKey = "";
+
+function showSection(section, revision) {
+  // Reload the iframe only when the section actually changed (a new revision
+  // from the engine), so polling and narration ticks never blank the page.
+  if (revision !== undefined && revision === shownRevision && section && section.key === shownKey) {
+    return;
+  }
+  if (revision !== undefined) shownRevision = revision;
+  shownKey = section ? section.key : "";
   if (!section) {
     $("empty").style.display = "flex";
     page.removeAttribute("src");
@@ -147,6 +157,7 @@ page.addEventListener("load", () => {
     } catch (_e) { /* cross-origin or detached */ }
   }
   page._progress = 0;
+  Narration.onPageLoad();
   // Report scroll fraction back to the session (no book scripting needed).
   win.addEventListener("scroll", debounce(() => {
     try {
@@ -171,7 +182,10 @@ function applyState(state) {
     $("scale").value = state.settings.font_scale;
   }
   if (state.error) setStatus(state.error, true);
-  showSection(state.section);
+  showSection(state.section, state.revision);
+  currentSpine = state.section ? state.section.spine_index : -1;
+  $("narr-play").disabled = !state.is_open;
+  $("narr-stop").disabled = !state.is_open;
 }
 
 async function refreshAll() {
@@ -341,4 +355,199 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft") $("prev").click();
 });
 
+// ---- narration --------------------------------------------------------------
+// The engine's narrator decides what to read and fetches audio ahead; this
+// shell is just the speaker: it plays each clip, highlights the sentence and
+// its words in the page, and tells the server when a clip ends.
+let currentSpine = -1;
+
+const Narration = (() => {
+  const audio = new Audio();
+  let st = { state: "idle", generation: -1 };
+  let clip = null;          // the clip being played
+  let fetchGen = -1;        // generation we're waiting on
+  let word = -1;
+  let raf = 0;
+  let blobUrl = "";
+  let advancing = false;    // between "clip ended" and the server's reply
+
+  function frame() {
+    try { return { doc: page.contentDocument, win: page.contentWindow }; } catch (_e) { return {}; }
+  }
+  function hl(op) {
+    const { doc, win } = frame();
+    if (doc && win && window.__epubNarr) {
+      try { return window.__epubNarr(doc, win, op); } catch (_e) { /* page changing */ }
+    }
+    return false;
+  }
+  function highlightSentence() {
+    if (!clip) return;
+    const u = clip.utterance;
+    word = -1;
+    hl({ action: "sentence", prefix: u.prefix, text: u.text, ordinal: u.locator_ordinal });
+  }
+  function tick() {
+    raf = 0;
+    if (!clip || audio.paused) return;
+    const t = audio.currentTime;
+    let idx = -1;
+    for (let i = 0; i < clip.marks.length; i++) { if (clip.marks[i].t <= t) idx = i; else break; }
+    if (idx >= 0 && idx !== word) {
+      word = idx;
+      hl({ action: "word", s: clip.marks[idx].s, e: clip.marks[idx].x });
+    }
+    raf = requestAnimationFrame(tick);
+  }
+  function stopAudio() {
+    audio.pause();
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    clip = null;
+    if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = ""; }
+  }
+  async function fetchClip(gen) {
+    if (fetchGen === gen) return;
+    fetchGen = gen;
+    let c;
+    try { c = await api("GET", "/api/narration/clip?gen=" + gen); }
+    catch (e) { fetchGen = -1; setStatus("Narration: " + e.message, true); return; }
+    if (fetchGen !== gen) return;
+    fetchGen = -1;
+    if (!c || c.stale || c.generation !== st.generation) return;
+    stopAudio();
+    clip = c;
+    if (c.spine_index !== currentSpine) await refreshState();
+    highlightSentence();
+    if (!c.audio_url) { setTimeout(() => advance(c.generation), 400); return; }
+    const headers = {};
+    if (window.API_TOKEN) headers["X-API-Token"] = window.API_TOKEN;
+    const res = await fetch(c.audio_url, { headers });
+    if (!res.ok || clip !== c) return;
+    blobUrl = URL.createObjectURL(await res.blob());
+    audio.src = blobUrl;
+    if (st.state === "playing") play();
+  }
+  async function play() {
+    try {
+      await audio.play();
+      if (!raf) raf = requestAnimationFrame(tick);
+    } catch (_e) {
+      // Autoplay rules: a model started narration before this tab was clicked.
+      setStatus("Click ▶ to let this tab play the narration", true);
+      api("POST", "/api/narration", { action: "pause" }).then(onState).catch(() => {});
+    }
+  }
+  async function advance(gen) {
+    if (!clip || clip.generation !== gen) return;
+    clip = null;
+    advancing = true;
+    try {
+      const r = await api("POST", "/api/narration/advance", { generation: gen });
+      if (r.state) applyState(r.state);
+      advancing = false;
+      onState({ narration: r.narration });
+    } catch (e) { setStatus("Narration: " + e.message, true); }
+    finally { advancing = false; }
+  }
+  audio.addEventListener("ended", () => { if (clip) advance(clip.generation); });
+  audio.addEventListener("play", () => { if (!raf) raf = requestAnimationFrame(tick); });
+
+  function onState(payload) {
+    if (!payload || !payload.narration || advancing) return;
+    st = payload.narration;
+    const btn = $("narr-play");
+    btn.classList.toggle("on", st.state === "playing");
+    btn.innerHTML = st.state === "playing" ? "&#10074;&#10074; Pause" :
+                    st.state === "paused" ? "&#9654; Resume" : "&#9654; Read aloud";
+    if (st.state === "playing") {
+      if (clip && clip.generation === st.generation) { if (audio.paused && audio.src) play(); }
+      else if (!clip || clip.generation !== st.generation) { stopAudio(); fetchClip(st.generation); }
+      setNarrStatus(`Reading aloud — ${st.voice} · sentence ${st.index + 1}/${st.total}`);
+    } else if (st.state === "paused") {
+      audio.pause();
+      setNarrStatus("Narration paused");
+    } else {
+      stopAudio();
+      fetchGen = -1;
+      hl({ action: "clear" });
+      setNarrStatus(st.state === "error" ? "Narration stopped: " + st.error : "");
+    }
+    if (payload.revision !== undefined && payload.revision !== shownRevision) refreshState();
+  }
+  function setNarrStatus(text) {
+    let el = document.querySelector("#status .narr");
+    if (!el) { el = document.createElement("span"); el.className = "narr"; $("status").appendChild(el); }
+    el.textContent = text;
+  }
+  async function control(action, extra) {
+    try { const r = await api("POST", "/api/narration", Object.assign({ action }, extra || {}));
+          if (r.state) applyState(r.state); onState(r); }
+    catch (e) { setStatus("Narration: " + e.message, true); }
+  }
+  function toggle() {
+    if (st.state === "playing") control("pause");
+    else if (st.state === "paused") { audio.play().catch(() => {}); control("resume"); }
+    else { audio.play().catch(() => {}); control("start"); }   // unlocks audio on this click
+  }
+  return {
+    onState, toggle, control,
+    onPageLoad() { if (clip) highlightSentence(); },
+  };
+})();
+
+async function refreshState() {
+  try { applyState(await api("GET", "/api/state")); } catch (_e) { /* offline */ }
+}
+
+async function pollNarration() {
+  try { Narration.onState(await api("GET", "/api/narration")); } catch (_e) { /* server restarting */ }
+  setTimeout(pollNarration, 1000);
+}
+
+// Voice panel
+async function loadVoices() {
+  $("v-status").textContent = "Asking the Voice Appliance…";
+  try {
+    const r = await api("GET", "/api/narration/voices");
+    const sel = $("v-voice");
+    sel.innerHTML = "";
+    for (const v of r.voices) { const o = document.createElement("option"); o.value = o.textContent = v; sel.appendChild(o); }
+    sel.value = r.current;
+    $("v-status").textContent = `${r.voices.length} voices`;
+  } catch (e) { $("v-status").textContent = e.message; }
+}
+async function pushVoice(changes) {
+  try { Narration.onState(await api("POST", "/api/narration/settings", changes)); }
+  catch (e) { $("v-status").textContent = e.message; }
+}
+(async () => {
+  try {
+    const r = await api("GET", "/api/narration");
+    const n = r.narration || {};
+    const sel = $("v-voice");
+    const o = document.createElement("option"); o.value = o.textContent = n.voice || ""; sel.appendChild(o);
+    $("v-speed").value = n.speed || 1;
+    $("v-speed-val").textContent = "×" + Number(n.speed || 1).toFixed(2);
+    $("v-auto").checked = !!n.auto_advance;
+    $("v-words").checked = !!n.word_highlight;
+  } catch (_e) { /* narration unavailable */ }
+})();
+$("v-load").onclick = loadVoices;
+$("v-voice").onchange = () => pushVoice({ voice: $("v-voice").value });
+$("v-speed").oninput = () => { $("v-speed-val").textContent = "×" + Number($("v-speed").value).toFixed(2); };
+$("v-speed").onchange = () => pushVoice({ speed: parseFloat($("v-speed").value) });
+$("v-auto").onchange = () => pushVoice({ auto_advance: $("v-auto").checked });
+$("v-words").onchange = () => pushVoice({ word_highlight: $("v-words").checked });
+$("narr-play").onclick = () => Narration.toggle();
+$("narr-stop").onclick = () => Narration.control("stop");
+$("narr-back").onclick = () => Narration.control("skip", { delta: -1 });
+$("narr-fwd").onclick = () => Narration.control("skip", { delta: 1 });
+$("narr-top").onclick = () => { Narration.control("start", { where: "top" }); };
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === " " && !$("narr-play").disabled) { e.preventDefault(); Narration.toggle(); }
+});
+
 refreshAll().catch((e) => setStatus(e.message, true));
+pollNarration();

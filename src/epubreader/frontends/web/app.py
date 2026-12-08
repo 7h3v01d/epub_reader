@@ -13,7 +13,6 @@ and serves.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -27,14 +26,20 @@ APP_NAME = "epubreader"
 
 def _config_path() -> Path:
     """Per-user JSON state file (Windows: %APPDATA%; else ~/.config)."""
-    base = os.environ.get("APPDATA")
-    root = Path(base) if base else Path.home() / ".config"
-    return root / APP_NAME / "state.json"
+    from ...config import state_path
+
+    return state_path()
 
 
 def build_frontend(book_path: Optional[str] = None) -> WebFrontend:
+    from ...config import load_config
+    from ...narration.client import VoiceApplianceClient
+    from ...narration.narrator import Narrator
+
+    cfg = load_config()
     session = ReaderSession(JsonProgressStore(_config_path()))
-    frontend = WebFrontend(session)
+    narrator = Narrator(session, VoiceApplianceClient(cfg.voice), cfg.narration)
+    frontend = WebFrontend(session, narrator)
     if book_path:
         frontend.open_path(book_path)
     return frontend

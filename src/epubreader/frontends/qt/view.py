@@ -59,11 +59,19 @@ _HIGHLIGHT_JS = r"""(function(){
 })();"""
 
 
+def _narration_js() -> str:
+    from importlib.resources import files
+
+    return files("epubreader.narration").joinpath("highlight.js").read_text(encoding="utf-8")
+
+
 class ReaderView(QWebEngineView):
     """Renders book sections and reports reading progress."""
 
     progress_changed = pyqtSignal(float)
     external_link_requested = pyqtSignal(QUrl)
+    #: Emitted after a section finishes loading (narration re-applies its highlight).
+    section_loaded = pyqtSignal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -85,6 +93,10 @@ class ReaderView(QWebEngineView):
         self._pending_prefix = ""
         self._pending_ordinal = 0
         self._pending_progress = 0.0
+        self._narr_js = ""
+        #: Set while narration drives the view, so a page load doesn't restore an
+        #: old scroll position over the sentence being read.
+        self.narrating = False
         self.loadFinished.connect(self._on_load_finished)
 
     # ---- configuration --------------------------------------------------- #
@@ -112,9 +124,28 @@ class ReaderView(QWebEngineView):
             self._highlight_locator(
                 self._pending_find, self._pending_prefix, self._pending_ordinal
             )
-        elif self._pending_progress > 0:
+        elif self._pending_progress > 0 and not self.narrating:
             self._restore_scroll(self._pending_progress)
         self._pending_progress = 0.0
+        self.section_loaded.emit()
+
+    # ---- narration follow-along (application world; book JS stays off) --- #
+    def _narr(self, op: dict) -> None:
+        import json
+
+        if not self._narr_js:
+            self._narr_js = _narration_js()
+        script = self._narr_js + f"\n;window.__epubNarr(document, window, {json.dumps(op)});"
+        self._page.runJavaScript(script, QWebEngineScript.ScriptWorldId.ApplicationWorld)
+
+    def narration_sentence(self, prefix: str, text: str, ordinal: int) -> None:
+        self._narr({"action": "sentence", "prefix": prefix, "text": text, "ordinal": int(ordinal)})
+
+    def narration_word(self, start: int, end: int) -> None:
+        self._narr({"action": "word", "s": int(start), "e": int(end)})
+
+    def narration_clear(self) -> None:
+        self._narr({"action": "clear"})
 
     def _highlight_locator(self, matched: str, prefix: str, ordinal: int) -> None:
         # App-owned literal locator search in the application world (runs with

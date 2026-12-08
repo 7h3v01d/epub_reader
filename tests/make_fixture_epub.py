@@ -134,3 +134,64 @@ def build_epub2(path: str | Path) -> Path:
         zf.writestr("OEBPS/ch2.xhtml", _CH2)
         zf.writestr("OEBPS/cover.png", _PNG)
     return path
+
+
+def build_story_epub(path: str | Path, chapters: list[tuple[str, list[str]]] | None = None) -> Path:
+    """An EPUB3 with real prose, for narration and MCP tests.
+
+    ``chapters`` is ``[(title, [paragraph, ...]), ...]``; paragraphs are raw
+    XHTML fragments, so tests can include footnote markers and the like.
+    """
+    from xml.sax.saxutils import escape
+
+    chapters = chapters or [
+        ("The Harbour", [
+            "The tide came in slowly. Gulls wheeled over the grey water.",
+            "Mara watched from the pier. She had waited three days for the boat.",
+        ]),
+        ("The Letter", [
+            "The letter arrived at noon. It was short, and it changed everything.",
+            "She read it twice. Then she folded it into her coat.",
+        ]),
+        ("The Crossing", [
+            "They left before dawn. The sea was calm.",
+        ]),
+    ]
+    items, refs, navs = [], [], []
+    files = {}
+    for n, (title, paras) in enumerate(chapters, start=1):
+        name = f"ch{n}.xhtml"
+        body = "".join(f"<p>{p}</p>" for p in paras)
+        files[name] = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+            f"<head><title>{escape(title)}</title></head><body><h1>{escape(title)}</h1>{body}</body></html>"
+        )
+        items.append(f'<item id="c{n}" href="{name}" media-type="application/xhtml+xml"/>')
+        refs.append(f'<itemref idref="c{n}"/>')
+        navs.append(f'<li><a href="{name}">{escape(title)}</a></li>')
+    opf = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">'
+        '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+        '<dc:identifier id="pub-id">urn:uuid:story-fixture</dc:identifier>'
+        "<dc:title>The Quiet Harbour</dc:title><dc:creator>Leon Priest</dc:creator>"
+        "<dc:language>en</dc:language></metadata><manifest>"
+        '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+        + "".join(items) + "</manifest><spine>" + "".join(refs) + "</spine></package>"
+    )
+    nav = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+        '<head><title>TOC</title></head><body><nav epub:type="toc"><ol>'
+        + "".join(navs) + "</ol></nav></body></html>"
+    )
+    path = Path(path)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("mimetype", "application/epub+zip", zipfile.ZIP_STORED)
+        zf.writestr("META-INF/container.xml", _CONTAINER)
+        zf.writestr("OEBPS/content.opf", opf)
+        zf.writestr("OEBPS/nav.xhtml", nav)
+        for name, xhtml in files.items():
+            zf.writestr(f"OEBPS/{name}", xhtml)
+    return path

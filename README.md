@@ -34,6 +34,8 @@ epubreader/
     qt/        the PyQt6 + QtWebEngine desktop reader
     web/       the FastAPI + vanilla-JS web reader
     cli/       the terminal reader (pure standard library)
+  narration/   read-aloud via the Voice Appliance + audiobook export      (stdlib only)
+  mcp/         MCP server for AI clients: tools, LLM ACCESS, audit, CLI
 ```
 
 Each layer imports only downward. `core` has **zero** Qt imports; importing the
@@ -82,6 +84,169 @@ That single indirection is what keeps the engine unaware of the UI.
 
 ---
 
+## Narration — read-aloud through the Voice Appliance
+
+Both the desktop and the web reader can read the book aloud through your
+**Voice Appliance** (default `http://192.168.0.163:8050`, Kokoro). The engine
+does the work once, in `narration/`; each frontend is only the speaker.
+
+- **Sentence planning** (`narration/text.py`) splits a section into sentences
+  (abbreviations, initials and quotes handled; long sentences split at a clause)
+  and gives each one the same **literal locator** search hits use, so the page
+  highlights exactly the sentence being read. Footnote markers
+  (`<sup>3</sup>`, `epub:type="noteref"`) stay on the page but aren't spoken.
+- **Gateway contract** (`narration/client.py`) — `POST /tts?engine=kokoro` with
+  `{text, voice, speed, locale: en-AU, mode: narration}`, the same as DollyAI and
+  InkHeart, so the appliance's number/date normaliser and pronunciation
+  dictionary apply. `X-API-Key` is sent when you set one.
+- **Word-by-word highlight** — `POST /tts/timed` returns word timings when the
+  appliance offers it; otherwise the client remembers that, uses `/tts`, and
+  words are timed in proportion to the audio. If the normaliser changed the word
+  count ("$5" → "five dollars"), the same proportional timing is used.
+- **Prefetch + auto-advance** (`narration/narrator.py`) — audio for the next few
+  sentences is fetched while one plays, across the page turn into the next
+  section. Turning the page yourself (TOC, search, Prev/Next) moves narration
+  with you; a theme change doesn't restart it; opening another book stops it.
+- **When the rig is off** — a circuit breaker stops every sentence waiting on a
+  connect timeout; narration stops with a clear message. A sentence the voice
+  refuses is skipped, not fatal.
+
+**Desktop:** `▶ Read aloud` on the toolbar (F5 play/pause, Shift+F5 stop,
+Ctrl+←/→ sentence). *Read aloud → Narration settings…* sets the address, key,
+engine, voice (Load voices / Test voice), speed, auto-advance and word highlight.
+Playback is QtMultimedia, from memory.
+
+**Web:** `▶ Read aloud` in the toolbar (space to play/pause) and a **Voice** tab
+in the sidebar. The browser plays the audio; the server proxies the appliance,
+so its key never reaches the page. The first ▶ click unlocks audio in that tab.
+
+### Audiobook export
+
+*Read aloud → Export audiobook…* (desktop), `narrate.bat export book.epub`, or
+the `export_audiobook` MCP tool render sections to:
+
+| Format | Output |
+|--------|--------|
+| `mp3`  | a tagged file per chapter (title, album, artist, track) + `playlist.m3u` |
+| `m4b`  | one audiobook file with a chapter per section |
+| `wav`  | a file per chapter (no ffmpeg needed) |
+
+Sentences get short gaps, paragraphs and headings longer ones. A
+`manifest.json` records finished chapters (and the voice/speed used), so running
+the same export again skips them; files are written as `.part` and renamed when
+complete, so a cancel never leaves a half-file. MP3/M4B need `ffmpeg` on PATH
+(or `export.ffmpeg` in `config.json`).
+
+```bat
+narrate.bat voices
+narrate.bat say "Testing the narrator" -o test.wav
+narrate.bat export "C:\Books\book.epub" --format m4b --voice am_liam --sections 1,2,3
+```
+
+---
+
+## MCP server — the reader as tools for your AI programs
+
+While the desktop or web reader is open it serves MCP at
+**`http://127.0.0.1:8786/mcp`** (streamable HTTP), in the same style as
+RADIO//MCP, Isobar, Docket and jukebox-mcp. DollyAI, Companion or any MCP client
+can read and search your books, see where you are, and — if you allow it — turn
+pages, manage bookmarks, start narration and export audiobooks.
+
+| Tool | Needs | What it does |
+|------|-------|--------------|
+| `reader_info` | — | the reader, open book, and the user's limits. Call first. |
+| `where_am_i` | read | book, section, progress, narration state |
+| `list_library` | library | books in your allowed folders, with ids |
+| `book_details` | read | title, authors, numbered sections |
+| `read_section` | read | section text in pages (`next_offset`) |
+| `search_book` | search | hits with section numbers and snippets |
+| `list_bookmarks` | bookmarks | your bookmarks |
+| `add_bookmark` / `remove_bookmark` | annotate | change bookmarks |
+| `open_book` | navigate | open a library book in the reader |
+| `go_to` | navigate | section, next/prev, bookmark, or search hit (highlighted) |
+| `narrate` | narrate | start / pause / resume / stop / skip; voice and speed |
+| `list_voices` | narrate | the appliance's voices |
+| `export_audiobook` / `export_status` | export | background audiobook export to your export folder |
+
+Plus an `epubreader://help` resource and `summarise_section`, `read_to_me` and
+`quiz_me` prompts. The **lite profile** (6 tools: `reader_info`, `where_am_i`,
+`read_section`, `search_book`, `go_to`, `narrate`) suits small local models.
+
+### LLM ACCESS (deny-first)
+
+*AI → LLM ACCESS…* in the desktop reader, or `mcp.bat access`:
+
+- a **kill switch**, and a switch per capability. Reading, searching, browsing
+  the library and seeing bookmarks are on by default; **driving the reader,
+  editing bookmarks, narration and export are off** until you turn them on;
+- **library folders** — models can list and open books only inside these
+  (symlinks resolved, so a link can't lead outside). With none, only the book
+  you have open is available;
+- a cap on characters per read.
+
+Changes apply immediately, even to a stdio server in another process. There's
+no MCP tool that changes access. A refused call tells the model what's switched
+off and not to retry. A broken `access.json` turns everything **off** (and says
+so); it is never silently replaced with defaults.
+
+Every call is recorded in a hash-chained audit log (`mcp.bat log --verify`) and
+the CLIENTS / ACTIVITY tabs show each app by name ("DollyAI 3.1 via http").
+Calls are rate-limited per connection (120/min by default).
+
+### Connecting
+
+*AI → CONNECT…* shows ready-made snippets (your own Python program, Ollama chat,
+HTTP and stdio configs, curl), the server status, and LAN settings:
+
+```python
+from epubreader.mcp.rawclient import McpHttpClient   # httpx only; copy it anywhere
+
+with McpHttpClient("http://127.0.0.1:8786/mcp", name="DollyAI") as reader:
+    print(reader.call("where_am_i"))
+    reader.call("narrate", {"action": "start"})
+```
+
+- **stdio** — `epubreader-mcp stdio` (or just `epubreader-mcp`). If a reader is
+  already serving, stdio is bridged to it, so everyone shares one reader,
+  narrator and audit log; otherwise a headless reader starts.
+- **Headless** — `mcp.bat serve [book.epub]` serves MCP with no window (reading,
+  search and export work; narration needs a reader window to play audio).
+- **LAN** — tick *LAN access* in CONNECT (or `"lan": true` in `config.json`). The
+  server then listens on all interfaces and requires a bearer token
+  (`mcp.bat token`). Host and Origin headers are checked on every request.
+
+```bat
+mcp.bat doctor      :: install, server, MCP handshake, Voice Appliance, Ollama, audit chain
+mcp.bat chat        :: chat with your books through Ollama on your rig (qwen3:8b)
+mcp.bat access narrate on
+mcp.bat access folders add "D:\Books"
+mcp.bat connect | tools | clients | log | token | config
+```
+
+### config.json
+
+Beside `state.json` (`%APPDATA%\epubreader\`). Edited from the reader's dialogs
+or by hand; bad values fall back to defaults.
+
+```json
+{
+  "voice":     {"url": "http://192.168.0.163:8050", "api_key": "", "engine": "kokoro",
+                "voice": "af_heart", "speed": 1.0, "locale": "en-AU", "mode": "narration"},
+  "narration": {"auto_advance": true, "word_highlight": true, "prefetch": 3},
+  "export":    {"out_dir": "~/Music/Audiobooks", "format": "mp3", "ffmpeg": ""},
+  "mcp":       {"host": "127.0.0.1", "port": 8786, "lan": false, "profile": "full",
+                "rate_limit": 120, "autostart": true},
+  "ollama":    {"url": "http://192.168.0.163:11434", "model": "qwen3:8b"}
+}
+```
+
+Environment overrides: `EPUBREADER_VOICE_URL`, `EPUBREADER_VOICE_KEY`,
+`EPUBREADER_VOICE`, `EPUBREADER_MCP_PORT`, `EPUBREADER_OLLAMA_URL`,
+`EPUBREADER_OLLAMA_MODEL`, `EPUBREADER_HOME`.
+
+---
+
 ## Installing
 
 The project is a proper package (`pyproject.toml`, `src/` layout). The engine and
@@ -92,6 +257,7 @@ their toolkits in as extras:
 pip install .            # engine + terminal reader (epubreader-cli), no deps
 pip install .[qt]        # + PyQt6 desktop reader (epubreader)
 pip install .[web]       # + FastAPI web reader (epubreader-web)
+pip install .[mcp]       # MCP server only (epubreader-mcp); qt and web include it
 pip install .[dev]       # + test tooling
 ```
 
@@ -156,11 +322,16 @@ python -m pytest      # pyproject sets pythonpath = src, so no PYTHONPATH needed
 ```
 
 The engine, session, frontend contract, the web routes, and the terminal reader
-are covered by a fast, headless suite (136 tests; the web tests use FastAPI's
+are covered by a fast, headless suite (221 tests; the web tests use FastAPI's
 `TestClient` and the CLI's command handler is a pure function, so neither needs a
 browser or a terminal). The Qt window is exercised by hand — it needs a display
 and the QtWebEngine binaries — so it is intentionally left out of the suite. The
 web tests skip themselves automatically if FastAPI isn't installed.
+
+Narration, export and MCP tests run against a stand-in Voice Appliance
+(`tests/fake_appliance.py`, same `/tts`, `/tts/timed`, `/voices`, `/health`
+contract) and a real MCP server over HTTP and stdio, with both the official SDK
+client and the bundled `rawclient`. The suite passes on the `mcp` SDK 2.x and 1.x.
 
 ---
 

@@ -29,11 +29,28 @@ APP_NAME = "epubreader"
 
 def _config_path() -> Path:
     """Per-user JSON state file (Windows: %APPDATA%; else ~/.config)."""
-    import os
+    from ...config import state_path
 
-    base = os.environ.get("APPDATA")
-    root = Path(base) if base else Path.home() / ".config"
-    return root / APP_NAME / "state.json"
+    return state_path()
+
+
+def _quiet_console() -> None:
+    """Under pythonw.exe there is no console: send logs to a file, not None."""
+    import logging
+
+    if sys.stdout is None or sys.stderr is None:
+        from ...config import app_dir
+
+        log = app_dir() / "epubreader.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(log, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stdout or fh
+        sys.stderr = sys.stderr or fh
+        logging.basicConfig(stream=fh, level=logging.WARNING)
+    else:
+        logging.basicConfig(level=logging.WARNING)
+    for noisy in ("httpx", "mcp", "uvicorn", "uvicorn.error"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 def build_window(book_path: Optional[str] = None) -> ReaderWindow:
@@ -42,11 +59,13 @@ def build_window(book_path: Optional[str] = None) -> ReaderWindow:
     window = ReaderWindow(session)
     if book_path:
         window.open_path(book_path)
+    window.start_mcp()
     return window
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     argv = list(sys.argv if argv is None else argv)
+    _quiet_console()
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("Leon Priest")
