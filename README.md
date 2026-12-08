@@ -196,8 +196,35 @@ Calls are rate-limited per connection (120/min by default).
 
 ### Connecting
 
-*AI → CONNECT…* shows ready-made snippets (your own Python program, Ollama chat,
-HTTP and stdio configs, curl), the server status, and LAN settings:
+*AI → CONNECT…* in the desktop reader, the **AI** tab in the web reader, and
+`mcp.bat connect [target]` all show the same six snippets, each with a note
+saying when to use it:
+
+| Target | Title | Use it for |
+|--------|-------|------------|
+| `url` | MCP URL | apps that ask for a server URL — `http://127.0.0.1:8786/mcp` |
+| `json` | MCP app config (HTTP) | `mcpServers` JSON pointing at that URL (the reader must be open, or `mcp.bat serve`) |
+| `stdio` | MCP app config (stdio) | `mcpServers` JSON for apps that launch the server themselves |
+| `ollama` | Local Ollama chat | `epubreader-mcp chat` on your rig |
+| `python` | Your own Python | DollyAI, Companion, … via `rawclient.py` (httpx only) |
+| `curl` | curl handshake | checking the endpoint by hand |
+
+```json
+{ "mcpServers": { "epubreader": { "url": "http://127.0.0.1:8786/mcp" } } }
+```
+
+```json
+{ "mcpServers": { "epubreader": {
+    "command": "G:/Projects/epub-reader/.venv/Scripts/python.exe",
+    "args": ["-m", "epubreader.mcp", "stdio"],
+    "env": { "PYTHONPATH": "G:/Projects/epub-reader/src" } } } }
+```
+
+The stdio snippet is generated for your machine (your Python, your folder).
+With stdio, if a reader is already open the server bridges to it, so everyone
+shares one reader, narrator and audit log; otherwise it starts a headless one.
+In LAN mode the token is masked on screen until you press *Show token*; *Copy*
+always copies the real one.
 
 ```python
 from epubreader.mcp.rawclient import McpHttpClient   # httpx only; copy it anywhere
@@ -207,9 +234,6 @@ with McpHttpClient("http://127.0.0.1:8786/mcp", name="DollyAI") as reader:
     reader.call("narrate", {"action": "start"})
 ```
 
-- **stdio** — `epubreader-mcp stdio` (or just `epubreader-mcp`). If a reader is
-  already serving, stdio is bridged to it, so everyone shares one reader,
-  narrator and audit log; otherwise a headless reader starts.
 - **Headless** — `mcp.bat serve [book.epub]` serves MCP with no window (reading,
   search and export work; narration needs a reader window to play audio).
 - **LAN** — tick *LAN access* in CONNECT (or `"lan": true` in `config.json`). The
@@ -221,7 +245,8 @@ mcp.bat doctor      :: install, server, MCP handshake, Voice Appliance, Ollama, 
 mcp.bat chat        :: chat with your books through Ollama on your rig (qwen3:8b)
 mcp.bat access narrate on
 mcp.bat access folders add "D:\Books"
-mcp.bat connect | tools | clients | log | token | config
+mcp.bat connect stdio   :: one snippet: url | json | stdio | ollama | python | curl
+mcp.bat tools | clients | log | token | config
 ```
 
 ### config.json
@@ -322,7 +347,7 @@ python -m pytest      # pyproject sets pythonpath = src, so no PYTHONPATH needed
 ```
 
 The engine, session, frontend contract, the web routes, and the terminal reader
-are covered by a fast, headless suite (221 tests; the web tests use FastAPI's
+are covered by a fast, headless suite (227 tests; the web tests use FastAPI's
 `TestClient` and the CLI's command handler is a pure function, so neither needs a
 browser or a terminal). The Qt window is exercised by hand — it needs a display
 and the QtWebEngine binaries — so it is intentionally left out of the suite. The

@@ -41,6 +41,7 @@ SPDX-FileCopyrightText: 2026 Leon Priest <github.com/7h3v01d>
         <button class="tab" data-tab="search">Search</button>
         <button class="tab" data-tab="bookmarks">Bookmarks</button>
         <button class="tab" data-tab="voice">Voice</button>
+        <button class="tab" data-tab="ai">AI</button>
       </nav>
 
       <section class="panel active" data-panel="contents">
@@ -77,6 +78,20 @@ SPDX-FileCopyrightText: 2026 Leon Priest <github.com/7h3v01d>
           <button id="narr-fwd" class="btn">Sentence &rsaquo;</button>
         </div>
         <div id="v-status" class="muted"></div>
+      </section>
+
+      <section class="panel" data-panel="ai">
+        <span class="lbl">Connect</span>
+        <div id="mcp-status" class="muted"></div>
+        <div id="snip-tabs" class="snip-tabs" role="tablist"></div>
+        <pre id="snip-body" class="snip-body"></pre>
+        <div id="snip-note" class="muted snip-note"></div>
+        <div class="row">
+          <button id="snip-reveal" class="btn" hidden>Show token</button>
+          <button id="snip-copy" class="btn">Copy</button>
+        </div>
+        <div class="muted snip-note">LLM ACCESS (what models may do) is set in the desktop reader or with
+          <code>mcp.bat access</code>.</div>
       </section>
     </aside>
 

@@ -176,3 +176,14 @@ ul { list-style: none; margin: 0; padding: 0; }
 .panel select { background: var(--panel); color: var(--text); border: 1px solid var(--border);
   border-radius: 0; padding: 5px 6px; font-family: var(--font); }
 .panel input[type=checkbox] { accent-color: var(--teal); }
+
+/* ---- CONNECT ------------------------------------------------------------ */
+.snip-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.snip-tabs button { background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  border-radius: 0; padding: 4px 6px; font: 11px var(--font); text-transform: uppercase; cursor: pointer; }
+.snip-tabs button[aria-selected="true"] { color: var(--teal); border-color: var(--teal); }
+.snip-body { background: var(--panel); border: 1px solid var(--border); padding: 8px; margin: 0;
+  font: 12px var(--font); white-space: pre-wrap; word-break: break-all; max-height: 46vh; overflow: auto; }
+.snip-note { font-size: 12px; margin: 6px 0 8px; }
+#mcp-status.on { color: var(--phosphor); }
+#mcp-status.off { color: var(--amber); }

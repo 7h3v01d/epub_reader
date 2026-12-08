@@ -549,5 +549,47 @@ document.addEventListener("keydown", (e) => {
   if (e.key === " " && !$("narr-play").disabled) { e.preventDefault(); Narration.toggle(); }
 });
 
+// ---- CONNECT panel (same snippets as `epubreader-mcp connect`) ---------------
+let snippets = [], snipSel = "url", reveal = false;
+async function loadConnect() {
+  let j;
+  try { j = await api("GET", `/api/connect?reveal=${reveal ? 1 : 0}`); } catch (_e) { return; }
+  snippets = j.snippets;
+  const st = $("mcp-status");
+  st.className = "muted " + (j.running ? "on" : "off");
+  st.textContent = j.running ? `● MCP server running · ${j.auth ? "LAN, token required" : "this PC only"} · ${j.profile} profile`
+                             : `○ MCP server not running — ${j.error || ""}`;
+  $("snip-reveal").hidden = !j.auth;
+  $("snip-reveal").textContent = reveal ? "Hide token" : "Show token";
+  const tabs = $("snip-tabs");
+  tabs.innerHTML = "";
+  for (const x of snippets) {
+    const b = document.createElement("button");
+    b.textContent = x.title; b.dataset.id = x.id; b.setAttribute("role", "tab");
+    b.onclick = () => { snipSel = x.id; showSnip(); };
+    tabs.appendChild(b);
+  }
+  showSnip();
+}
+function showSnip() {
+  const x = snippets.find((v) => v.id === snipSel) || snippets[0];
+  if (!x) return;
+  $("snip-body").textContent = x.body;
+  $("snip-note").textContent = x.note;
+  document.querySelectorAll("#snip-tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.id === x.id));
+}
+$("snip-reveal").onclick = () => { reveal = !reveal; loadConnect(); };
+$("snip-copy").onclick = async () => {
+  let text = $("snip-body").textContent;
+  if (!reveal && !$("snip-reveal").hidden) {   // copy the real token, not the masked one
+    try {
+      const j = await api("GET", "/api/connect?reveal=1");
+      const x = j.snippets.find((v) => v.id === snipSel); if (x) text = x.body;
+    } catch (_e) { /* fall back to what's shown */ }
+  }
+  try { await navigator.clipboard.writeText(text); setStatus("Copied"); } catch (_e) { setStatus("Copy failed", true); }
+};
+document.querySelector('.tab[data-tab="ai"]').addEventListener("click", loadConnect);
+
 refreshAll().catch((e) => setStatus(e.message, true));
 pollNarration();

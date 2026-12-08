@@ -5,6 +5,22 @@ SPDX-FileCopyrightText: 2026 Leon Priest <github.com/7h3v01d>
 
 # Changelog
 
+## 0.11.1 — 2026-12-08
+
+### Changed — CONNECT
+- Snippets now follow one clear set: **MCP URL**, **MCP app config (HTTP)**,
+  **MCP app config (stdio)**, Local Ollama chat, Your own Python, curl
+  handshake — each with a note saying when to use it. (The desktop tabs used
+  to shorten both JSON configs to "Any MCP client".)
+- The stdio config is generated for this machine: your Python,
+  `-m epubreader.mcp stdio`, and `PYTHONPATH` when running from the project
+  folder. `python -m epubreader.mcp` now works.
+- `epubreader-mcp connect [url|json|stdio|ollama|python|curl]` prints one
+  snippet; `--hide-token` masks the LAN token.
+- LAN token masked on screen until *Show token*; *Copy* copies the real one.
+- Web reader: new **AI** sidebar tab with the CONNECT panel and server status
+  (`GET /api/connect`).
+
 ## 0.11.0 — 2026-12-08
 
 ### Added — narration through the Voice Appliance

@@ -287,6 +287,22 @@ def create_app(
         except NavigationError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
 
+    @app.get("/api/connect")
+    def api_connect(reveal: bool = False) -> dict:
+        """Setup snippets for the CONNECT panel (same source as `epubreader-mcp connect`)."""
+        from ...config import load_config
+        from ...mcp.setup_kit import snippets
+
+        cfg = load_config()
+        svc = frontend.mcp_service
+        return {
+            "running": bool(svc is not None and svc.running),
+            "error": (svc.error if svc is not None else "not started with this reader"),
+            "auth": cfg.mcp.lan,
+            "profile": cfg.mcp.profile,
+            "snippets": snippets(cfg, reveal),
+        }
+
     @app.get("/narration-highlight.js", include_in_schema=False)
     def narration_js() -> Response:
         from importlib.resources import files

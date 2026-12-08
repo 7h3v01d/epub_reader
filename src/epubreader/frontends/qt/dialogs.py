@@ -568,10 +568,9 @@ class ConnectDialog(QDialog):
         self.token.setReadOnly(True)
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
         self.token.setPlaceholderText("no token needed while the server is on this PC only")
-        show = QPushButton("Show")
+        show = QPushButton("Show token")
         show.setCheckable(True)
-        show.toggled.connect(lambda v: self.token.setEchoMode(
-            QLineEdit.EchoMode.Normal if v else QLineEdit.EchoMode.Password))
+        show.toggled.connect(self._toggle_reveal)
         copy_tok = QPushButton("Copy token")
         copy_tok.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.token.text()))
         rot = QPushButton("New token")
@@ -583,7 +582,11 @@ class ConnectDialog(QDialog):
         trow.addWidget(rot)
         lay.addLayout(trow)
 
+        self._reveal = False
         self.tabs = QTabWidget()
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.tabBar().setExpanding(False)
+        self.tabs.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
         lay.addWidget(self.tabs, 1)
         self._fill_snippets()
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -594,18 +597,30 @@ class ConnectDialog(QDialog):
     def _fill_snippets(self) -> None:
         from ...mcp.setup_kit import snippets
 
+        cfg = load_config()
+        shown = snippets(cfg, reveal=self._reveal)
+        real = {x["id"]: x["body"] for x in snippets(cfg, reveal=True)}
+        current = self.tabs.currentIndex()
         self.tabs.clear()
-        for title, _lang, text in snippets(load_config()):
+        for x in shown:
             w = QWidget()
             wl = QVBoxLayout(w)
-            box = QPlainTextEdit(text)
+            box = QPlainTextEdit(x["body"])
             box.setReadOnly(True)
+            box.setFont(QFont("JetBrains Mono", 10))
             box.setStyleSheet(f"background: {theme.PANEL}; border: 1px solid {theme.BORDER};")
+            note = _note(x["note"])
+            bar = QHBoxLayout()
+            bar.addWidget(note, 1)
             btn = QPushButton("Copy")
-            btn.clicked.connect(lambda _=False, t=text: QGuiApplication.clipboard().setText(t))
+            # Copy the real token even while it's masked on screen.
+            btn.clicked.connect(lambda _=False, t=real[x["id"]]: QGuiApplication.clipboard().setText(t))
+            bar.addWidget(btn, 0, Qt.AlignmentFlag.AlignTop)
             wl.addWidget(box, 1)
-            wl.addWidget(btn, 0, Qt.AlignmentFlag.AlignRight)
-            self.tabs.addTab(w, title.split(" (")[0].split(" — ")[0][:22])
+            wl.addLayout(bar)
+            self.tabs.addTab(w, x["title"].upper())
+        if 0 <= current < self.tabs.count():
+            self.tabs.setCurrentIndex(current)
 
     def _show_status(self) -> None:
         s = self.service
@@ -617,6 +632,11 @@ class ConnectDialog(QDialog):
             text, color = f"○ MCP server not running — {err}", theme.AMBER
         self.status.setText(text)
         self.status.setStyleSheet(f"color: {color}; font-weight: bold;")
+
+    def _toggle_reveal(self, on: bool) -> None:
+        self._reveal = on
+        self.token.setEchoMode(QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password)
+        self._fill_snippets()
 
     def _rotate(self) -> None:
         self.token.setText(rotate_token())

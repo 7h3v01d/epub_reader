@@ -5,7 +5,7 @@
     epubreader-mcp stdio                  for apps that launch MCP servers (bridges to a running reader)
     epubreader-mcp serve [book.epub]      headless reader with MCP over HTTP (port 8786)
     epubreader-mcp doctor                 check install, server, Voice Appliance, Ollama, audit log
-    epubreader-mcp connect                copy-paste snippets for your programs
+    epubreader-mcp connect [target]       setup snippets: url | json | stdio | ollama | python | curl
     epubreader-mcp chat                   chat with your books through Ollama on your rig
     epubreader-mcp access [...]           show or change LLM ACCESS
     epubreader-mcp tools | clients | log [--verify] | token [--rotate] | config
@@ -145,10 +145,10 @@ def cmd_config(_args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_connect(_args: argparse.Namespace) -> int:
+def cmd_connect(args: argparse.Namespace) -> int:
     from .setup_kit import render_text
 
-    _out(render_text(load_config()))
+    _out(render_text(load_config(), args.target or None, reveal=not args.hide_token))
     return 0
 
 
@@ -370,7 +370,9 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("serve", help="headless reader with MCP over HTTP")
     sp.add_argument("book", nargs="?", default="")
     sub.add_parser("doctor", help="check everything")
-    sub.add_parser("connect", help="connection snippets")
+    cn = sub.add_parser("connect", help="setup snippets: url | json | stdio | ollama | python | curl")
+    cn.add_argument("target", nargs="?", default="")
+    cn.add_argument("--hide-token", action="store_true", help="mask the LAN token")
     cp = sub.add_parser("chat", help="chat with your books through Ollama")
     cp.add_argument("--model", default="")
     cp.add_argument("--ollama", default="")
